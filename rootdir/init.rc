@@ -1171,6 +1171,9 @@ on zygote-start
 on boot && property:ro.config.low_ram=true
     write /proc/sys/vm/dirty_expire_centisecs 200
 
+on boot && property:ro.config.ram_based_swap=true
+    write /proc/sys/vm/page-cluster 0
+
 on property:sys.boot_completed=1 && property:ro.config.batteryless=true
     # Flush data and checkpoint more aggressively to prepare sudden power cuts
     write /proc/sys/vm/dirty_expire_centisecs 200
@@ -1223,8 +1226,6 @@ on boot
     # are not aware of using fsync()/sync() to prepare sudden power-cut.
     write /dev/sys/fs/by-name/userdata/cp_interval 30
     write /dev/sys/fs/by-name/userdata/gc_urgent_sleep_time 50
-    write /dev/sys/fs/by-name/userdata/iostat_period_ms 1000
-    write /dev/sys/fs/by-name/userdata/iostat_enable 1
 
     # set readahead multiplier for POSIX_FADV_SEQUENTIAL files
     write /dev/sys/fs/by-name/userdata/seq_file_ra_mul 128
@@ -1303,6 +1304,10 @@ on boot
     class_start hal
 
     class_start core
+
+on boot && property:ro.debuggable=1
+    write /dev/sys/fs/by-name/userdata/iostat_period_ms 1000
+    write /dev/sys/fs/by-name/userdata/iostat_enable 1
 
 on nonencrypted
     class_start main
@@ -1385,18 +1390,6 @@ on property:ro.debuggable=1
 
 on init && property:ro.debuggable=1 && property:ro.console.enable=1
     start console
-
-# Multi-Gen LRU Experiment
-on property:persist.device_config.mglru_native.lru_gen_config=none
-  write /sys/kernel/mm/lru_gen/enabled 0
-on property:persist.device_config.mglru_native.lru_gen_config=core
-  write /sys/kernel/mm/lru_gen/enabled 1
-on property:persist.device_config.mglru_native.lru_gen_config=core_and_mm_walk
-  write /sys/kernel/mm/lru_gen/enabled 3
-on property:persist.device_config.mglru_native.lru_gen_config=core_and_nonleaf_young
-  write /sys/kernel/mm/lru_gen/enabled 5
-on property:persist.device_config.mglru_native.lru_gen_config=all
-  write /sys/kernel/mm/lru_gen/enabled 7
 
 # Allow other processes to run `snapshotctl` through `init`. This requires
 # `set_prop` permission on `snapshotctl_prop`.
