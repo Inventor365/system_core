@@ -53,6 +53,9 @@ base::Result<void> InitModule(const std::string& path_name,
     auto options_iter = module_options.find(CanonicalizeModulePath(path_name));
     if (options_iter != module_options.end()) {
         options = options_iter->second;
+        if (auto pos = options.find(kLoadSequential); pos != std::string::npos) {
+            options.erase(pos, kLoadSequential.size());
+        }
     }
     if (!parameters.empty()) {
         options += " " + parameters;

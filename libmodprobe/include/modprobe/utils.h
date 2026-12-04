@@ -17,12 +17,15 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 #include <android-base/result.h>
 
 namespace android {
 namespace modprobe {
+
+inline constexpr std::string_view kLoadSequential = "load_sequential=1";
 
 std::string CanonicalizeModulePath(const std::string& module_path);
 
