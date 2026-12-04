@@ -160,6 +160,10 @@ bool Modprobe::IsBlocklisted(const std::string& module_name) {
 // Discard all blocklist.
 // Softdeps are taken care in InsmodWithDeps().
 bool Modprobe::LoadModulesParallel(int num_threads, int mode) {
+    if (num_threads <= 0) {
+        num_threads = 1;
+    }
+
     std::map<std::string, std::vector<std::string>> mods_with_deps;
     std::unordered_set<std::string> mods_loading;
     std::vector<std::string> parallel_modules, sequential_modules;
@@ -168,6 +172,8 @@ bool Modprobe::LoadModulesParallel(int num_threads, int mode) {
     std::mutex mods_to_load_lock;
     std::condition_variable cv_update_module, cv_load_module;
     int sleeping_threads = 0;
+    uint64_t completed_loads = 0;
+    uint64_t last_erased_completed = 0;
 
     for (const auto& module : module_load_) {
         if (IsBlocklisted(module)) {
@@ -184,8 +190,16 @@ bool Modprobe::LoadModulesParallel(int num_threads, int mode) {
     }
 
     auto thread_function = [&] {
+        bool finished_module = false;
         while (true) {
             std::unique_lock<std::mutex> lock(mods_to_load_lock);
+            if (finished_module) {
+                completed_loads++;
+                finished_module = false;
+                if (mode == LoadParallelMode::PERFORMANCE) {
+                    cv_update_module.notify_one();
+                }
+            }
             if (mods_with_deps.empty() || !ret.load()) {
                 cv_update_module.notify_one();
                 break;
@@ -194,9 +208,7 @@ bool Modprobe::LoadModulesParallel(int num_threads, int mode) {
             if (sequential_modules.empty() && parallel_modules.empty()) {
                 sleeping_threads++;
 
-                if (mode == LoadParallelMode::PERFORMANCE) {
-                    cv_update_module.notify_one();
-                } else if (sleeping_threads == num_threads) {
+                if (mode == LoadParallelMode::PERFORMANCE || sleeping_threads == num_threads) {
                     cv_update_module.notify_one();
                 }
 
@@ -207,6 +219,7 @@ bool Modprobe::LoadModulesParallel(int num_threads, int mode) {
 
                 sleeping_threads--;
                 if (mods_with_deps.empty() || !ret.load()) {
+                    cv_update_module.notify_one();
                     break;
                 }
             }
@@ -215,6 +228,7 @@ bool Modprobe::LoadModulesParallel(int num_threads, int mode) {
                 auto mod_to_load = std::move(sequential_modules.back());
                 sequential_modules.pop_back();
                 ret.store(ret.load() && LoadWithAliases(mod_to_load, true));
+                completed_loads++;
             }
 
             if (!parallel_modules.empty()) {
@@ -223,6 +237,7 @@ bool Modprobe::LoadModulesParallel(int num_threads, int mode) {
 
                 lock.unlock();
                 ret.store(ret.load() && LoadWithAliases(mod_to_load, true));
+                finished_module = true;
             }
         }
     };
@@ -266,15 +281,33 @@ bool Modprobe::LoadModulesParallel(int num_threads, int mode) {
             break;
         }
 
+        if (parallel_modules.empty() && sequential_modules.empty() &&
+            sleeping_threads == num_threads && completed_loads == last_erased_completed) {
+            LOG(ERROR) << "LMP: Unable to resolve remaining module dependencies";
+            ret.store(false);
+            break;
+        }
+
         cv_load_module.notify_all();
         cv_update_module.wait(lock, [&]() {
-            return !ret.load() || (parallel_modules.empty() && sequential_modules.empty());
+            if (!ret.load()) {
+                return true;
+            }
+            if (!parallel_modules.empty() || !sequential_modules.empty()) {
+                return false;
+            }
+            if (mode == LoadParallelMode::PERFORMANCE) {
+                return completed_loads != last_erased_completed ||
+                       sleeping_threads == num_threads;
+            }
+            return sleeping_threads == num_threads;
         });
 
         if (!ret.load()) {
             break;
         }
 
+        last_erased_completed = completed_loads;
         std::lock_guard guard(module_loaded_lock_);
         for (const auto& module_loaded : module_loaded_) {
             mods_with_deps.erase(module_loaded);
