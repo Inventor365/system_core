@@ -135,7 +135,7 @@ static bool IsOptionalController(const CgroupController* controller) {
     return controller->flags() & CGROUPRC_CONTROLLER_FLAG_OPTIONAL;
 }
 
-static bool MountV2CgroupController(const CgroupDescriptor& descriptor) {
+static bool MountV2CgroupController(CgroupDescriptor& descriptor) {
     const CgroupController* controller = descriptor.controller();
 
     // /sys/fs/cgroup is created by cgroup2 with specific selinux permissions,
@@ -166,10 +166,11 @@ static bool MountV2CgroupController(const CgroupDescriptor& descriptor) {
         return IsOptionalController(controller);
     }
 
+    descriptor.set_mounted(true);
     return true;
 }
 
-static bool ActivateV2CgroupController(const CgroupDescriptor& descriptor) {
+static bool ActivateV2CgroupController(CgroupDescriptor& descriptor) {
     const CgroupController* controller = descriptor.controller();
 
     if (!Mkdir(controller->path(), descriptor.mode(), descriptor.uid(), descriptor.gid())) {
@@ -177,10 +178,15 @@ static bool ActivateV2CgroupController(const CgroupDescriptor& descriptor) {
         return descriptor.controller()->flags() & CGROUPRC_CONTROLLER_FLAG_OPTIONAL;
     }
 
-    return ::ActivateControllers(controller->path(), {{controller->name(), descriptor}});
+    if (::ActivateControllers(controller->path(), {{controller->name(), descriptor}})) {
+        descriptor.set_mounted(true);
+        return true;
+    }
+
+    return descriptor.controller()->flags() & CGROUPRC_CONTROLLER_FLAG_OPTIONAL;
 }
 
-static bool MountV1CgroupController(const CgroupDescriptor& descriptor) {
+static bool MountV1CgroupController(CgroupDescriptor& descriptor) {
     const CgroupController* controller = descriptor.controller();
 
     // mkdir <path> [mode] [owner] [group]
@@ -209,10 +215,11 @@ static bool MountV1CgroupController(const CgroupDescriptor& descriptor) {
         PLOG(ERROR) << "Failed to mount controller " << controller->name();
         return false;
     }
+    descriptor.set_mounted(true);
     return true;
 }
 
-static bool SetupCgroup(const CgroupDescriptor& descriptor) {
+static bool SetupCgroup(CgroupDescriptor& descriptor) {
     const CgroupController* controller = descriptor.controller();
 
     if (controller->version() == 2) {
@@ -229,7 +236,7 @@ static bool SetupCgroup(const CgroupDescriptor& descriptor) {
 #else
 
 // Stubs for non-Android targets.
-static bool SetupCgroup(const CgroupDescriptor&) {
+static bool SetupCgroup(CgroupDescriptor&) {
     return false;
 }
 

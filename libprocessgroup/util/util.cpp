@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <string_view>
 
 #include <mntent.h>
@@ -27,6 +28,7 @@
 #include <android-base/logging.h>
 #include <android-base/properties.h>
 #include <android-base/stringprintf.h>
+#include <android-base/strings.h>
 #include <json/reader.h>
 #include <json/value.h>
 
@@ -34,6 +36,7 @@
 #include "../internal.h"
 
 using android::base::GetUintProperty;
+using android::base::Split;
 
 namespace {
 
@@ -154,19 +157,29 @@ bool ReadDescriptorsFromFile(const std::string& file_name, CgroupDescriptorMap* 
 
 using MountDir = std::string;
 using MountOpts = std::string;
-static std::optional<std::map<MountDir, MountOpts>> ReadCgroupV1Mounts() {
+
+struct CgroupMounts {
+    std::map<MountDir, MountOpts> v1Mounts;
+    std::set<MountDir> v2Mounts;
+};
+
+static std::optional<CgroupMounts> ReadCgroupMounts() {
     FILE* fp = setmntent("/proc/mounts", "r");
     if (fp == nullptr) {
         PLOG(ERROR) << "Failed to read mounts";
         return std::nullopt;
     }
 
-    std::map<MountDir, MountOpts> mounts;
+    CgroupMounts mounts;
     const std::string_view CGROUP_V1_TYPE = "cgroup";
+    const std::string_view CGROUP_V2_TYPE = "cgroup2";
     for (mntent* mentry = getmntent(fp); mentry != nullptr; mentry = getmntent(fp)) {
-        if (mentry->mnt_type && CGROUP_V1_TYPE == mentry->mnt_type &&
-            mentry->mnt_dir && mentry->mnt_opts) {
-            mounts[mentry->mnt_dir] = mentry->mnt_opts;
+        if (mentry->mnt_type && mentry->mnt_dir) {
+            if (CGROUP_V1_TYPE == mentry->mnt_type && mentry->mnt_opts) {
+                mounts.v1Mounts[mentry->mnt_dir] = mentry->mnt_opts;
+            } else if (CGROUP_V2_TYPE == mentry->mnt_type) {
+                mounts.v2Mounts.insert(mentry->mnt_dir);
+            }
         }
     }
     endmntent(fp);
@@ -211,21 +224,47 @@ bool ReadDescriptors(CgroupDescriptorMap* descriptors) {
         return false;
     }
 
-    // check for v1 mount/usability status
-    std::optional<std::map<MountDir, MountOpts>> v1Mounts;
+    std::optional<CgroupMounts> mounts = ReadCgroupMounts();
+    if (!mounts) return false;
+
     for (auto& [name, descriptor] : *descriptors) {
         const CgroupController* const controller = descriptor.controller();
 
-        if (controller->version() != 1) continue;
-
-        // Read only once, and only if we have at least one v1 controller
-        if (!v1Mounts) {
-            v1Mounts = ReadCgroupV1Mounts();
-            if (!v1Mounts) return false;
+        if (controller->version() == 1) {
+            if (const auto it = mounts->v1Mounts.find(controller->path());
+                it != mounts->v1Mounts.end()) {
+                if (it->second.contains(controller->name())) descriptor.set_mounted(true);
+            }
         }
+    }
 
-        if (const auto it = v1Mounts->find(controller->path()); it != v1Mounts->end()) {
-            if (it->second.contains(controller->name())) descriptor.set_mounted(true);
+    const auto cgv2_it = descriptors->find(CGROUPV2_HIERARCHY_NAME_INTERNAL);
+    if (cgv2_it != descriptors->end()) {
+        const std::string v2_path = cgv2_it->second.controller()->path();
+        if (mounts->v2Mounts.contains(v2_path)) {
+            cgv2_it->second.set_mounted(true);
+
+            std::string subtree_control;
+            std::set<std::string> active_controllers;
+            if (android::base::ReadFileToString(v2_path + "/cgroup.subtree_control",
+                                                &subtree_control)) {
+                for (const auto& token : Split(subtree_control, " \t\n\r")) {
+                    if (!token.empty()) {
+                        active_controllers.insert(token);
+                    }
+                }
+            }
+
+            for (auto& [name, descriptor] : *descriptors) {
+                const CgroupController* const controller = descriptor.controller();
+                if (controller->version() == 2 && name != CGROUPV2_HIERARCHY_NAME_INTERNAL) {
+                    if (!(controller->flags() & CGROUPRC_CONTROLLER_FLAG_NEEDS_ACTIVATION)) {
+                        descriptor.set_mounted(true);
+                    } else if (active_controllers.contains(controller->name())) {
+                        descriptor.set_mounted(true);
+                    }
+                }
+            }
         }
     }
 

@@ -61,7 +61,17 @@ bool CgroupControllerWrapper::IsUsable() {
     if (state_ == UNKNOWN) {
         if (__builtin_available(android 30, *)) {
             uint32_t flags = controller_->flags();
-            state_ = (flags & CGROUPRC_CONTROLLER_FLAG_MOUNTED) != 0 ? USABLE : MISSING;
+            bool usable = false;
+            if (version() == 1 || (flags & CGROUPRC_CONTROLLER_FLAG_NEEDS_ACTIVATION)) {
+                usable = (flags & CGROUPRC_CONTROLLER_FLAG_MOUNTED) != 0;
+            } else {
+                CgroupControllerWrapper cgv2 =
+                        CgroupMap::GetInstance().FindController(CGROUPV2_HIERARCHY_NAME);
+                usable = cgv2.HasValue() &&
+                         (cgv2.controller_->flags() & CGROUPRC_CONTROLLER_FLAG_MOUNTED) != 0;
+            }
+
+            state_ = usable ? USABLE : MISSING;
         } else {
             state_ = access(GetProcsFilePath("", 0, 0).c_str(), F_OK) == 0 ? USABLE : MISSING;
         }
