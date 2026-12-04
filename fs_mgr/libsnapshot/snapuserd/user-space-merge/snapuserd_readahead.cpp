@@ -155,6 +155,7 @@ bool ReadAhead::ReconstructDataFromCow() {
     loff_t start_data_offset = snapuserd_->GetBufferDataOffset();
     int num_ops = 0;
     int total_blocks_merged = 0;
+    std::optional<uint64_t> first_reconstructed_block;
 
     // This memcpy is important as metadata_buffer_ will be an unaligned address and will fault
     // on 32-bit systems
@@ -174,6 +175,9 @@ bool ReadAhead::ReconstructDataFromCow() {
         loff_t buffer_offset = bm->file_offset - start_data_offset;
         void* bufptr = static_cast<void*>((char*)read_ahead_buffer_ + buffer_offset);
         read_ahead_buffer_map[bm->new_block] = bufptr;
+        if (!first_reconstructed_block) {
+            first_reconstructed_block = bm->new_block;
+        }
         num_ops += 1;
         total_blocks_merged += 1;
 
@@ -206,6 +210,10 @@ bool ReadAhead::ReconstructDataFromCow() {
     }
 
     lock.unlock();
+
+    if (first_reconstructed_block) {
+        snapuserd_->SetReconstructedFromCow(*first_reconstructed_block);
+    }
 
     snapuserd_->SetMergedBlockCountForNextCommit(total_blocks_merged);
 
