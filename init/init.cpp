@@ -1231,6 +1231,8 @@ int SecondStageMain(int argc, char** argv) {
             },
             "KeychordInit");
 
+    am.QueueEventTrigger("post-early-init");
+
     // Trigger all the boot actions to get us started.
     am.QueueEventTrigger("init");
 
