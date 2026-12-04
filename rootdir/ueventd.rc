@@ -28,6 +28,8 @@ subsystem vfio
     devname uevent_devpath
     dirname /dev/vfio
 
+priority_subsystems drm
+
 # ueventd can only set permissions on device nodes and their associated
 # sysfs attributes, not on arbitrary paths.
 #

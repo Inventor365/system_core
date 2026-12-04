@@ -162,6 +162,17 @@ Result<void> ParseParallelRestoreconDirsLine(std::vector<std::string>&& args,
     return {};
 }
 
+Result<void> ParsePrioritySubsystemsLine(std::vector<std::string>&& args,
+                                         std::vector<std::string>* priority_subsystems) {
+    if (args.size() < 2) {
+        return Error() << "priority_subsystems must have at least 1 entry";
+    }
+
+    std::move(std::next(args.begin()), args.end(), std::back_inserter(*priority_subsystems));
+
+    return {};
+}
+
 Result<void> ParseUeventSocketRcvbufSizeLine(std::vector<std::string>&& args,
                                              size_t* uevent_socket_rcvbuf_size) {
     if (args.size() != 2) {
@@ -305,6 +316,9 @@ UeventdConfiguration ParseConfig(const std::vector<std::string>& configs) {
     parser.AddSingleLineParser("parallel_restorecon_dir",
                                std::bind(ParseParallelRestoreconDirsLine, _1,
                                          &ueventd_configuration.parallel_restorecon_dirs));
+    parser.AddSingleLineParser(
+            "priority_subsystems",
+            std::bind(ParsePrioritySubsystemsLine, _1, &ueventd_configuration.priority_subsystems));
     parser.AddSingleLineParser("parallel_restorecon",
                                std::bind(ParseEnabledDisabledLine, _1,
                                          &ueventd_configuration.enable_parallel_restorecon));
